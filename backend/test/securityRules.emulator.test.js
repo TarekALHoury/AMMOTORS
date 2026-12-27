@@ -138,3 +138,38 @@ emulatorTest('Firestore repository performs CRUD and preserves the public contra
     await firestore.terminate();
   }
 });
+
+emulatorTest('Firestore rejects admin creates that spoof the creator identity', async () => {
+  const adminDb = environment.authenticatedContext('admin-1', { admin: true }).firestore();
+  await assertFails(setDoc(doc(adminDb, 'cars/spoofed-creator'), carData({ createdBy: 'admin-2', updatedBy: 'admin-2' })));
+  await assertFails(setDoc(doc(adminDb, 'cars/spoofed-updater'), carData({ updatedBy: 'admin-2' })));
+});
+
+emulatorTest('Firestore rejects admin updates that spoof updatedBy or rewrite createdAt', async () => {
+  const adminDb = environment.authenticatedContext('admin-1', { admin: true }).firestore();
+  const reference = doc(adminDb, 'cars/spoof-update');
+  await assertSucceeds(setDoc(reference, carData()));
+  await assertFails(updateDoc(reference, { status: 'sold', updatedAt: serverTimestamp(), updatedBy: 'admin-2' }));
+  await assertFails(updateDoc(reference, { createdAt: new Date(0), updatedAt: serverTimestamp(), updatedBy: 'admin-1' }));
+});
+
+emulatorTest('Firestore rejects tokens whose admin claim is not exactly boolean true', async () => {
+  const stringClaim = environment.authenticatedContext('admin-1', { admin: 'true' }).firestore();
+  const falseClaim = environment.authenticatedContext('admin-1', { admin: false }).firestore();
+  await assertFails(setDoc(doc(stringClaim, 'cars/string-claim'), carData()));
+  await assertFails(setDoc(doc(falseClaim, 'cars/false-claim'), carData()));
+});
+
+emulatorTest('Firestore rejects unknown car fields and more than 20 images', async () => {
+  const adminDb = environment.authenticatedContext('admin-1', { admin: true }).firestore();
+  await assertFails(setDoc(doc(adminDb, 'cars/unknown-field'), carData({ isFeatured: true })));
+  await assertFails(setDoc(doc(adminDb, 'cars/too-many-images'), carData({ images: Array(21).fill('https://example.test/a.jpg') })));
+});
+
+emulatorTest('Storage rejects oversized and wrong-type admin uploads', async () => {
+  const adminStorage = environment.authenticatedContext('admin-1', { admin: true }).storage();
+  const oversized = new Uint8Array(10 * 1024 * 1024 + 1);
+  oversized.set([0xff, 0xd8, 0xff]);
+  await assertFails(uploadBytes(ref(adminStorage, 'cars/car-2/huge.jpg'), oversized, { contentType: 'image/jpeg' }));
+  await assertFails(uploadBytes(ref(adminStorage, 'cars/car-2/evil.svg'), new Uint8Array([0x3c]), { contentType: 'image/svg+xml' }));
+});
