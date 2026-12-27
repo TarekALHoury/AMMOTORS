@@ -1,0 +1,29 @@
+name: Security checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan tracked files for private keys and service credentials
+        run: |
+          # Firebase web API keys are public identifiers; they do not match these patterns.
+          patterns='-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|"private_key"\s*:|"type"\s*:\s*"service_account"|AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{16,}|ghp_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{40,}|xox[baprs]-[0-9A-Za-z-]{10,}'
+          if git grep -n -I -E -e "$patterns" -- . ':!package-lock.json'; then
+            echo "::error::Possible secret found in tracked files."
+            exit 1
+          fi
+          echo "No private keys or service credentials found."
+      - name: Fail if credential files are tracked
+        run: |
+          if git ls-files | grep -v -E '\.env\.example$' | grep -E '(^|/)(\.env(\..*)?|serviceAccount.*\.json|.*-firebase-adminsdk-.*\.json)$'; then
+            echo "::error::Credential file is tracked by git."; exit 1
+          fi
